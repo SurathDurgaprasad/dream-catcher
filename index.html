@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dream catcher</title>
+<meta name="claude:search" content="A glowing 3D dream catcher hanging in a moonlit pine forest. You write down a dream, pick its mood, and watch it drift through the night as a bead of light and get caught in the woven web. Drag to look around, tap a bead to read the dream. A calm, interactive art piece and dream journal.">
+<meta name="description" content="Write down a dream and watch it drift into a realistic 3D dream catcher as a bead of light. Dreams are kept only in your own browser.">
+<meta name="theme-color" content="#0e1b1f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2214%22 r=%2211%22 fill=%22none%22 stroke=%22%23c8a27a%22 stroke-width=%222.5%22/%3E%3Cpath d=%22M16 5 23 14 16 23 9 14Z%22 fill=%22none%22 stroke=%22%23eef2ea%22 stroke-width=%221.2%22/%3E%3Ccircle cx=%2216%22 cy=%2214%22 r=%222%22 fill=%22%23ffd27a%22/%3E%3Cpath d=%22M12 25v5M16 25v6M20 25v5%22 stroke=%22%23c8a27a%22 stroke-width=%221.5%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600&family=Spectral:ital,wght@0,300;0,400;1,300;1,400&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Show load problems on the page instead of an empty night.
+  (function () {
+    function show(msg) {
+      var el = document.getElementById('err');
+      if (!el) return;
+      el.querySelector('p').textContent = msg;
+      el.hidden = false;
+    }
+    window.addEventListener('error', function (e) { show(e.message || 'A script did not load.'); });
+    window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && e.reason.message || e.reason)); });
+  })();
+</script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="stage">
+  <p class="loading">Tying the web</p>
+</div>
+<div class="veil" aria-hidden="true"></div>
+
+<header class="top">
+  <div class="brand">
+    <h1>Dream catcher</h1>
+    <p>Write down a dream from last night and let the web catch it.</p>
+    <p class="hint">Drag to look around, scroll to zoom, and tap a glowing bead to read its dream.</p>
+  </div>
+  <nav class="tools" aria-label="Views">
+    <button type="button" id="listBtn" aria-controls="drawer" aria-expanded="false">Dreams <span id="count" class="count">0</span></button>
+    <button type="button" id="homeBtn">Full view</button>
+    <button type="button" id="soundBtn" aria-pressed="false">Sound off</button>
+    <button type="button" id="aboutBtn" aria-controls="about">About</button>
+  </nav>
+</header>
+
+<form id="composer" autocomplete="off">
+  <label for="dreamText" class="sr">Your dream</label>
+  <textarea id="dreamText" name="dream" rows="1" maxlength="400" placeholder="Last night I dreamed&hellip;"></textarea>
+  <div class="send">
+    <fieldset id="moods" class="moods">
+      <legend class="sr">How did it feel?</legend>
+    </fieldset>
+    <button type="submit" id="releaseBtn" class="primary">Release dream</button>
+  </div>
+  <p class="note">Kept only in this browser. Nothing is sent anywhere. <span id="chars" class="chars" aria-live="polite"></span></p>
+  <p id="formErr" class="err" role="alert"></p>
+</form>
+
+<aside id="card" class="card" hidden aria-labelledby="cardMood">
+  <div class="cardHead">
+    <p class="mood-name"><span class="dot" aria-hidden="true"></span><span id="cardMood">Calm</span></p>
+    <button type="button" id="cardClose" class="quiet">Close</button>
+  </div>
+  <blockquote id="cardText" class="dream"></blockquote>
+  <p id="cardWhen" class="when"></p>
+  <div class="cardActions">
+    <button type="button" id="letGo" class="quiet">Let it go</button>
+  </div>
+  <div id="confirm" class="confirm" hidden>
+    <p>Let this dream go? It will be removed from this browser.</p>
+    <div>
+      <button type="button" id="confirmLetGo" class="primary">Let it go</button>
+      <button type="button" id="keepIt" class="quiet">Keep it</button>
+    </div>
+  </div>
+</aside>
+
+<aside id="drawer" class="drawer" hidden aria-labelledby="drawerTitle">
+  <div class="drawerHead">
+    <h2 id="drawerTitle">Caught dreams</h2>
+    <button type="button" id="drawerClose" class="quiet">Close</button>
+  </div>
+  <div id="filters" class="filters" role="group" aria-label="Show dreams by mood"></div>
+  <label class="check"><input type="checkbox" id="samples"> Show sample dreams</label>
+  <p class="small">Sample dreams are made up, so the web is not empty on a first visit. <span id="mineCount"></span></p>
+  <ul id="list" class="list"></ul>
+  <p id="empty" class="empty" hidden></p>
+</aside>
+
+<aside id="about" class="about" hidden aria-labelledby="aboutTitle">
+  <h2 id="aboutTitle">About this catcher</h2>
+  <p>Dream catchers come from Ojibwe (Anishinaabe) tradition. A small willow hoop with a woven web was hung above a sleeping child, so that bad dreams tangle in the web and good dreams slip down the feathers.</p>
+  <p>This page is an art piece inspired by that idea, not a traditional object. The hoop, the sinew web, the beads and the feathers are all drawn in code.</p>
+  <p>Your dreams are saved only in this browser. They are not uploaded, and nobody else can read them. Clearing your browser data removes them.</p>
+  <button type="button" id="aboutClose" class="primary">Back to the night</button>
+</aside>
+
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="err" class="fail" hidden><h2>The dream catcher could not start</h2><p></p><small>It needs a browser with WebGL. Try a recent Chrome, Edge, Safari or Firefox.</small></div>
+<noscript><div class="fail"><h2>The dream catcher needs JavaScript</h2><p>Turn JavaScript on to see the web and add your dreams.</p></div></noscript>
+
+<script type="module" src="js/main.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
