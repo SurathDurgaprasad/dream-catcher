@@ -1,11 +1,13 @@
 // Night around the catcher: sky with stars, the moon, two rows of pines,
-// and slow drifting motes of dust and pollen that catch the light.
+// low moonlit mist between them, and slow drifting motes of dust and pollen
+// that catch the light (a few of them are fireflies that glow and fade).
 import * as THREE from 'three';
 import { moonTexture, treelineTexture, glowTexture, rng } from './textures.js';
 
 export const MOON_DIR = new THREE.Vector3(-0.5, 0.42, -0.76).normalize();
 
-export function buildSky(scene, reducedMotion) {
+export function buildSky(scene, reducedMotion, opts = {}) {
+  const lite = !!opts.lite;
   const uniforms = { uTime: { value: 0 }, uMoon: { value: MOON_DIR.clone() } };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(60, 48, 24),
@@ -71,6 +73,7 @@ export function buildSky(scene, reducedMotion) {
     { r: 26, h: 9, y: -6.3, color: 0x03090a, seed: 5, density: 1.1, opacity: 1 },
     { r: 40, h: 12, y: -7.4, color: 0x0c1c1f, seed: 9, density: 1.4, opacity: 0.9 },
   ];
+  rows[0].order = -8.2; rows[1].order = -8.6;
   for (const row of rows.reverse()) {
     const tex = treelineTexture(row.seed, row.density);
     tex.repeat.set(3, 1);
@@ -79,13 +82,42 @@ export function buildSky(scene, reducedMotion) {
       new THREE.MeshBasicMaterial({ color: row.color, alphaMap: tex, transparent: true, side: THREE.BackSide, depthWrite: false, fog: false, opacity: row.opacity }),
     );
     band.position.y = row.y;
-    band.renderOrder = -8;
+    band.renderOrder = row.order;
+    scene.add(band);
+  }
+
+  // mist: open bands with a soft vertical fade and slow, seamless swirls,
+  // a little brighter on the side facing the moon. One cheap pass each.
+  const mistUniforms = { uTime: { value: 0 } };
+  const mistMat = (color, opacity) => new THREE.ShaderMaterial({
+    uniforms: { uTime: mistUniforms.uTime, uColor: { value: new THREE.Color(color) }, uOpacity: { value: opacity }, uMoon: { value: MOON_DIR.clone() } },
+    transparent: true, depthWrite: false, side: THREE.BackSide,
+    vertexShader: `varying vec2 vUv; varying vec3 vDir;
+      void main() { vUv = uv; vDir = normalize((modelMatrix * vec4(position, 1.0)).xyz);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec2 vUv; varying vec3 vDir; uniform float uTime; uniform vec3 uColor; uniform float uOpacity; uniform vec3 uMoon;
+      void main() {
+        float u = vUv.x * 6.2831853;
+        float n = 0.55 + 0.25 * sin(u * 7.0 + uTime * 0.03) + 0.2 * sin(u * 17.0 - uTime * 0.05 + vUv.y * 4.0);
+        float a = smoothstep(0.0, 0.4, vUv.y) * smoothstep(1.0, 0.5, vUv.y) * n * uOpacity;
+        float m = max(dot(normalize(vDir.xz), normalize(uMoon.xz)), 0.0);
+        gl_FragColor = vec4(uColor * (0.75 + 0.7 * m * m * m), a);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mists = [{ r: 33, h: 5, y: -5.4, color: 0x2a4447, opacity: 0.42, order: -8.4 }];
+  if (!lite) mists.push({ r: 21, h: 3.6, y: -6.9, color: 0x1f3538, opacity: 0.3, order: -8.0 });
+  for (const m of mists) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(m.r, m.r, m.h, 64, 1, true), mistMat(m.color, m.opacity));
+    band.position.y = m.y;
+    band.renderOrder = m.order;
+    band.frustumCulled = false;
     scene.add(band);
   }
 
   // motes: soft round points, bigger and blurrier when close, like out-of-focus dust
   const rand = rng(77);
-  const COUNT = 380;
+  const COUNT = lite ? 220 : 380;
   const pos = new Float32Array(COUNT * 3), seed = new Float32Array(COUNT * 4);
   for (let i = 0; i < COUNT; i++) {
     pos[i * 3] = (rand() - 0.5) * 9;
@@ -97,12 +129,12 @@ export function buildSky(scene, reducedMotion) {
   mg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   mg.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
   const moteUniforms = {
-    uTime: { value: 0 }, uMap: { value: glowTexture(64) }, uScale: { value: 1 }, uMove: { value: reducedMotion ? 0.15 : 1 },
+    uTime: { value: 0 }, uMap: { value: glowTexture(64) }, uScale: { value: 1 }, uMove: { value: reducedMotion ? 0.15 : 1 }, uBlink: { value: reducedMotion ? 0 : 1 },
   };
   const motes = new THREE.Points(mg, new THREE.ShaderMaterial({
     uniforms: moteUniforms,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec4 seed; uniform float uTime; uniform float uScale; uniform float uMove;
+    vertexShader: `attribute vec4 seed; uniform float uTime; uniform float uScale; uniform float uMove; uniform float uBlink;
       varying float vA; varying float vWarm;
       void main() {
         vec3 p = position;
@@ -118,6 +150,11 @@ export function buildSky(scene, reducedMotion) {
         gl_PointSize = clamp(size * uScale * 10.0 / max(dist, 0.3), 1.0, 48.0);
         vA = (0.1 + 0.45 * seed.z) / (1.0 + focus * focus * 3.0) * (0.55 + 0.45 * sin(uTime * (0.4 + seed.w) + seed.x * 40.0));
         vWarm = seed.w;
+        // the warm ones are fireflies: a slow glow that rises and fades (steady under reduced motion)
+        if (seed.w > 0.8) {
+          float blink = pow(max(0.0, sin(uTime * (0.3 + seed.x * 0.45) + seed.y * 50.0)), 6.0);
+          vA *= mix(0.9, 0.35 + 2.6 * blink, uBlink);
+        }
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `uniform sampler2D uMap; varying float vA; varying float vWarm;
@@ -131,7 +168,8 @@ export function buildSky(scene, reducedMotion) {
   scene.add(motes);
 
   return {
-    update(t) { uniforms.uTime.value = t; moteUniforms.uTime.value = t; },
+    update(t) { uniforms.uTime.value = t; moteUniforms.uTime.value = t; mistUniforms.uTime.value = t; },
+    setMotion(isReduced) { moteUniforms.uMove.value = isReduced ? 0.15 : 1; moteUniforms.uBlink.value = isReduced ? 0 : 1; },
     setPixelScale(s) { moteUniforms.uScale.value = s; },
   };
 }
