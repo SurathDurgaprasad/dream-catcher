@@ -13,14 +13,61 @@ import { createAudio } from './audio.js';
 
 {
   const $ = (id) => document.getElementById(id);
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const root = document.documentElement;
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = motionQuery.matches;
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  // Phones and small or low-core devices take a lighter path: lower pixel ratio,
+  // no multisampling, fewer motes, one mist band. Desktops get MSAA on the thin threads.
+  const lite = coarse || Math.min(screen.width, screen.height) < 600 || (navigator.hardwareConcurrency || 8) <= 4;
   const store = createStore();
+
+  let renderer = null;
+  try {
+    const probe = document.createElement('canvas');
+    const gl = window.WebGL2RenderingContext && probe.getContext('webgl2');
+    if (gl) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    }
+  } catch { renderer = null; }
+  if (renderer) start(renderer); else noWebGL();
+
+  // Without WebGL there is no night to draw: say so plainly and show the dreams that are kept.
+  function noWebGL() {
+    window.__dreamReady = true;
+    root.classList.remove('booting'); root.classList.add('settled');
+    document.body.classList.add('failed');
+    $('stage').querySelector('.loading')?.remove();
+    const el = $('err');
+    el.classList.add('nogl');
+    el.querySelector('h2').textContent = 'The night sky could not be drawn here';
+    el.querySelector('.why').textContent = 'This browser has 3D graphics (WebGL) turned off or unavailable, so the dream catcher cannot appear.';
+    el.querySelector('.detail').textContent = 'Try a recent Chrome, Edge, Safari or Firefox, or turn on hardware acceleration in the browser settings.';
+    $('reloadBtn').hidden = true;
+    const mine = store.mine();
+    if (mine.length) {
+      const fmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      const ul = el.querySelector('.saved ul');
+      for (const d of mine.slice().reverse()) {
+        const li = document.createElement('li');
+        li.style.setProperty('--c', moodById[d.mood].color);
+        const q = document.createElement('span'); q.className = 'txt'; q.textContent = d.text;
+        const m = document.createElement('span'); m.className = 'meta'; m.textContent = moodById[d.mood].name + ', ' + fmt.format(new Date(d.ts));
+        li.append(q, m); ul.append(li);
+      }
+      el.querySelector('.saved').hidden = false;
+    }
+    el.hidden = false;
+  }
+
+  function start(renderer) {
   const audio = createAudio();
 
   // ---------------------------------------------------------------- renderer
   const stage = $('stage');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let pr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
+  renderer.setPixelRatio(pr);
   renderer.setSize(stage.clientWidth, stage.clientHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
@@ -62,12 +109,25 @@ import { createAudio } from './audio.js';
   dreamLight.position.set(0, 0, 0.35);
   scene.add(dreamLight);
 
-  const sky = buildSky(scene, reduced);
+  const sky = buildSky(scene, reduced, { lite });
   const catcher = buildCatcher();
   catcher.addTo(scene);
 
+  // a soft moonlit halo behind the web: the threads read against it, and it warms
+  // toward the colours of the dreams caught so far. One additive sprite, no extra pass.
+  const haloTex = glowTexture(128);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0x8fb8bb, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.1 }));
+  halo.position.set(0, -0.02, -0.4);
+  halo.scale.setScalar(4.4);
+  halo.userData = { boost: 0, color: new THREE.Color(0x8fb8bb) };
+  scene.add(halo);
+
   // ------------------------------------------------------------ post effects
-  const composer = new EffectComposer(renderer);
+  const canMSAA = !lite && renderer.extensions.has('EXT_color_buffer_float');
+  const rtSize = renderer.getSize(new THREE.Vector2()).multiplyScalar(pr);
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(rtSize.x, rtSize.y, {
+    type: THREE.HalfFloatType, samples: canMSAA ? (pr > 1.5 ? 2 : 4) : 0,
+  }));
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(stage.clientWidth, stage.clientHeight), 0.9, 0.6, 0.78);
   composer.addPass(bloom);
@@ -99,10 +159,10 @@ import { createAudio } from './audio.js';
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.9 }));
     glow.scale.setScalar(0.15);
     const hit = new THREE.Mesh(hitGeo, hitMat);
-    hit.scale.setScalar(0.05);
+    hit.scale.setScalar(coarse ? 0.085 : 0.055);
     hit.userData.dreamId = dream.id;
     group.add(core, glow, hit);
-    const bead = { dream, group, core, glow, hit, color, phase: Math.random() * 6.28, appear: 0, hover: 0, selected: 0, flying: null };
+    const bead = { dream, group, core, glow, hit, color, phase: Math.random() * 6.28, appear: 0, hover: 0, selected: 0, flying: null, landed: -9 };
     beads.set(dream.id, bead);
     return bead;
   }
@@ -142,6 +202,7 @@ import { createAudio } from './audio.js';
     if (n) c.multiplyScalar(1 / n);
     dreamLight.color.copy(n ? c : new THREE.Color(1, 1, 1));
     dreamLight.userData.target = Math.min(1.6, 0.25 + n * 0.06);
+    halo.userData.color.set(0x8fb8bb).lerp(n ? c : halo.userData.color, Math.min(0.45, n * 0.03));
   }
 
   // ---------------------------------------------------------- release flight
@@ -170,10 +231,10 @@ import { createAudio } from './audio.js';
   let flashT = -1;
 
   const flights = [];
-  function release(dream) {
+  function release(dream, origin = { x: 0, y: -0.78 }) {
     const b = makeBead(dream);
     b.appear = now;
-    const start = new THREE.Vector3(0, -0.78, 0.5).unproject(camera);
+    const start = new THREE.Vector3(origin.x, origin.y, 0.5).unproject(camera);
     const dir = start.clone().sub(camera.position).normalize();
     start.copy(camera.position).addScaledVector(dir, 3.2);
     scene.add(b.group);
@@ -219,8 +280,12 @@ import { createAudio } from './audio.js';
         audio.chime(0.9 + Math.random() * 0.25);
         flash.visible = true; flash.material.color.copy(b.color); flash.position.copy(target); flashT = now;
         trail.visible = flights.length > 0;
+        b.landed = now;
+        halo.userData.boost = 1;
+        dreamLight.intensity += reduced ? 0.4 : 1.2;
         updateDreamLight();
-        toast('Caught. Tap its glowing bead to read it again.');
+        bumpCount();
+        toast('Caught in the web. Tap its bead, or open Dreams, to read it again.');
       }
     }
     if (flashT >= 0) {
@@ -239,7 +304,18 @@ import { createAudio } from './audio.js';
     ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hits = ray.intersectObjects([...beads.values()].filter((b) => !b.flying).map((b) => b.hit), false);
-    return hits.length ? beads.get(hits[0].object.userData.dreamId) : null;
+    if (hits.length) return beads.get(hits[0].object.userData.dreamId);
+    const reach = coarse ? 30 : 14;
+    let best = null, bestD = reach * reach;
+    for (const b of beads.values()) {
+      if (b.flying) continue;
+      b.group.getWorldPosition(tP).project(camera);
+      if (tP.z > 1) continue;
+      const dx = (tP.x + 1) / 2 * r.width + r.left - clientX, dy = (1 - tP.y) / 2 * r.height + r.top - clientY;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = b; }
+    }
+    return best;
   }
   let downAt = null;
   renderer.domElement.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
@@ -259,12 +335,13 @@ import { createAudio } from './audio.js';
   renderer.domElement.addEventListener('pointerup', (e) => {
     if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
     const b = pick(e.clientX, e.clientY);
-    if (b) openCard(b.dream.id, false);
+    if (b) { explored(); openCard(b.dream.id, false); }
     else if (selected) closeCard();
   });
 
   // ------------------------------------------------------------ camera moves
   let camTween = null;
+  let introCancelled = false;
   function flyCamera(pos, target, dur = 1.4) {
     if (reduced) dur = 0.01;
     camTween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: target.clone(), s: now, dur };
@@ -275,11 +352,52 @@ import { createAudio } from './audio.js';
     const dir = camera.position.clone().sub(controls.target).normalize();
     flyCamera(target.clone().addScaledVector(dir, 2.0), target);
   }
-  controls.addEventListener('start', () => { camTween = null; });
+  controls.addEventListener('start', () => { camTween = null; explored(); });
+
+  // keyboard: arrow keys turn the view, + and - zoom, when no control has focus
+  const sph = new THREE.Spherical(), off = new THREE.Vector3();
+  function orbit(dTheta, dPhi, zoom) {
+    camTween = null; introCancelled = true; explored();
+    off.copy(camera.position).sub(controls.target);
+    sph.setFromVector3(off);
+    sph.theta += dTheta;
+    sph.phi = THREE.MathUtils.clamp(sph.phi + dPhi, controls.minPolarAngle, controls.maxPolarAngle);
+    sph.radius = THREE.MathUtils.clamp(sph.radius * zoom, controls.minDistance, controls.maxDistance);
+    off.setFromSpherical(sph);
+    camera.position.copy(controls.target).add(off);
+  }
+  window.addEventListener('keydown', (e) => {
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== document.documentElement) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const step = e.shiftKey ? 0.3 : 0.12;
+    const map = { ArrowLeft: [-step, 0, 1], ArrowRight: [step, 0, 1], ArrowUp: [0, -step * 0.6, 1], ArrowDown: [0, step * 0.6, 1], '+': [0, 0, 0.88], '=': [0, 0, 0.88], '-': [0, 0, 1.12] };
+    const m = map[e.key];
+    if (!m) return;
+    e.preventDefault();
+    orbit(m[0], m[1], m[2]);
+  });
 
   // ------------------------------------------------------------------- UI
   const fmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   function shorten(s, n) { return s.length > n ? s.slice(0, n - 1).trimEnd() + '\u2026' : s; }
+
+  const live = $('live');
+  function say(msg) { live.textContent = ''; setTimeout(() => { live.textContent = msg; }, 30); }
+
+  let wasExplored = false;
+  function explored() {
+    if (wasExplored) return;
+    wasExplored = true;
+    root.classList.add('explored');
+  }
+
+  function bumpCount() {
+    const c = $('count');
+    c.classList.remove('bump');
+    void c.offsetWidth;
+    if (!reduced) c.classList.add('bump');
+  }
 
   let toastTimer = 0;
   function toast(msg) {
@@ -298,6 +416,20 @@ import { createAudio } from './audio.js';
       <span>${m.name}</span>
     </label>`).join(''));
 
+  const form = $('composer');
+  function setMoodColour() {
+    const id = (form.querySelector('input[name="mood"]:checked') || {}).value || 'calm';
+    form.style.setProperty('--c', moodById[id].color);
+  }
+  moodWrap.addEventListener('change', setMoodColour);
+  setMoodColour();
+  if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) $('keys').textContent = 'Cmd + Enter releases it.';
+
+  // keep the composer's height in a CSS variable, so the toast can sit just above it on phones
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(() => root.style.setProperty('--composer-h', form.offsetHeight + 'px')).observe(form);
+  }
+
   const text = $('dreamText');
   const chars = $('chars');
   function grow() {
@@ -306,7 +438,7 @@ import { createAudio } from './audio.js';
     const left = 400 - text.value.length;
     chars.textContent = left < 80 ? `${left} left` : '';
   }
-  text.addEventListener('input', () => { grow(); $('formErr').textContent = ''; });
+  text.addEventListener('input', () => { grow(); $('formErr').textContent = ''; text.removeAttribute('aria-invalid'); });
   text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('composer').requestSubmit(); }
   });
@@ -316,26 +448,59 @@ import { createAudio } from './audio.js';
     const value = text.value.trim();
     if (value.length < 3) {
       $('formErr').textContent = 'Write a few words about your dream first.';
+      text.setAttribute('aria-invalid', 'true');
       text.focus();
       return;
     }
     const mood = (new FormData(e.target).get('mood')) || 'calm';
     const dream = store.add(value, mood);
+    const origin = releaseOrigin();
+    ghost(value);
     text.value = '';
     grow();
-    release(dream);
+    release(dream, origin);
+    say('Released. Your ' + moodById[mood].name.toLowerCase() + ' dream is drifting into the web.');
     if (!store.state.persisted) toast('Caught, but this browser is not saving, so it will be gone after a reload.');
     renderList();
   });
+
+  // where on screen the words were, so the bead of light leaves from there
+  function releaseOrigin() {
+    const r = text.getBoundingClientRect(), c = renderer.domElement.getBoundingClientRect();
+    const x = ((r.left + r.width / 2 - c.left) / c.width) * 2 - 1;
+    const y = -((r.top + r.height / 2 - c.top) / c.height) * 2 + 1;
+    return { x: THREE.MathUtils.clamp(x, -0.9, 0.9), y: THREE.MathUtils.clamp(y, -0.95, 0.3) };
+  }
+
+  // the written words lift off the page and fade as the bead sets out
+  function ghost(value) {
+    if (reduced) return;
+    const r = text.getBoundingClientRect();
+    const g = document.createElement('p');
+    g.className = 'ghost';
+    g.setAttribute('aria-hidden', 'true');
+    g.textContent = shorten(value, 160);
+    g.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;max-height:${Math.max(r.height, 46)}px;font-size:${getComputedStyle(text).fontSize};--c:${getComputedStyle(form).getPropertyValue('--c')}`;
+    document.body.append(g);
+    const done = () => g.remove();
+    g.addEventListener('animationend', done);
+    setTimeout(done, 1600);
+  }
 
   function updateCount() {
     $('count').textContent = String(store.visible().length);
   }
 
   // dream card
-  function openCard(id, focus) {
+  let cardOpener = null;
+  function openCard(id, focus, keepFocus) {
     const b = beads.get(id);
     if (!b) return;
+    const card0 = $('card');
+    if (card0.hidden) {
+      const a = document.activeElement;
+      cardOpener = a && a !== document.body && !card0.contains(a) ? a : null;
+    }
     if (selected) selected.selected = 0;
     selected = b;
     b.selected = 1;
@@ -347,21 +512,41 @@ import { createAudio } from './audio.js';
     $('cardText').textContent = d.text;
     $('letGo').hidden = d.sample;
     $('confirm').hidden = true;
+    const many = store.visible().length > 1;
+    $('prevDream').hidden = !many; $('nextDream').hidden = !many;
     card.hidden = false;
     card.dataset.id = id;
     if (focus) focusBead(b);
-    $('cardClose').focus({ preventScroll: true });
+    if (keepFocus) say(mood.name + ' dream. ' + d.text);
+    else card.focus({ preventScroll: true });
   }
   function closeCard() {
+    const card = $('card');
+    const hadFocus = card.contains(document.activeElement);
     if (selected) selected.selected = 0;
     selected = null;
-    $('card').hidden = true;
+    card.hidden = true;
+    if (hadFocus) {
+      if (cardOpener && document.contains(cardOpener) && !cardOpener.closest('[hidden]')) cardOpener.focus({ preventScroll: true });
+      else $('listBtn').focus({ preventScroll: true });
+    }
+    cardOpener = null;
   }
+  function stepCard(dir) {
+    const list = store.visible();
+    if (!list.length) return;
+    const i = list.findIndex((d) => d.id === $('card').dataset.id);
+    const next = list[(i + dir + list.length) % list.length];
+    openCard(next.id, true, true);
+  }
+  $('prevDream').addEventListener('click', () => stepCard(-1));
+  $('nextDream').addEventListener('click', () => stepCard(1));
   $('cardClose').addEventListener('click', closeCard);
   $('letGo').addEventListener('click', () => { $('confirm').hidden = false; $('keepIt').focus(); });
   $('keepIt').addEventListener('click', () => { $('confirm').hidden = true; $('letGo').focus(); });
   $('confirmLetGo').addEventListener('click', () => {
     const id = $('card').dataset.id;
+    $('listBtn').focus({ preventScroll: true });
     closeCard();
     store.remove(id);
     removeBead(id);
@@ -423,15 +608,20 @@ import { createAudio } from './audio.js';
 
   // about
   const about = $('about');
-  $('aboutBtn').addEventListener('click', () => { about.hidden = false; $('aboutClose').focus(); });
-  $('aboutClose').addEventListener('click', () => { about.hidden = true; $('aboutBtn').focus(); });
+  function setAbout(open) {
+    about.hidden = !open;
+    $('aboutBtn').setAttribute('aria-expanded', String(open));
+    (open ? $('aboutClose') : $('aboutBtn')).focus();
+  }
+  $('aboutBtn').addEventListener('click', () => setAbout(about.hidden));
+  $('aboutClose').addEventListener('click', () => setAbout(false));
 
   // view
   $('homeBtn').addEventListener('click', () => flyCamera(HOME.pos, HOME.target));
 
   // sound
   const soundBtn = $('soundBtn');
-  function setSoundUI(on) { soundBtn.setAttribute('aria-pressed', String(on)); soundBtn.textContent = on ? 'Sound on' : 'Sound off'; }
+  function setSoundUI(on) { soundBtn.setAttribute('aria-pressed', String(on)); soundBtn.title = on ? 'Sound is on' : 'Sound is off'; }
   setSoundUI(false);
   soundBtn.addEventListener('click', async () => {
     const want = !audio.on;
@@ -439,11 +629,12 @@ import { createAudio } from './audio.js';
     if (!ok && want) { toast('This browser would not play sound.'); return; }
     setSoundUI(audio.on);
     store.setSound(audio.on);
+    toast(audio.on ? 'Sound on: a quiet night chord, wind, and a chime when a dream is caught.' : 'Sound off.');
   });
 
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!about.hidden) { about.hidden = true; $('aboutBtn').focus(); }
+    if (!about.hidden) setAbout(false);
     else if (!$('card').hidden) closeCard();
     else if (!drawer.hidden) { toggleDrawer(false); $('listBtn').focus(); }
   });
@@ -457,12 +648,45 @@ import { createAudio } from './audio.js';
     // keep the whole hoop in view on tall phone screens
     camera.fov = w / h < 0.8 ? 50 : 34;
     camera.updateProjectionMatrix();
-    const pr = renderer.getPixelRatio();
     sky.setPixelScale(pr * h / 900);
     trailMat.uniforms.uScale.value = pr * h / 900 * 2.6;
   }
   window.addEventListener('resize', resize);
   resize();
+
+  motionQuery.addEventListener?.('change', (e) => { reduced = e.matches; sky.setMotion(reduced); if (reduced) introCancelled = true; });
+
+  // ------------------------------------------------------------- first reveal
+  // The night fades up, the camera settles in, the beads light one by one,
+  // then the title and the writing box arrive (timings live in style.css).
+  function reveal() {
+    window.__dreamReady = true;
+    root.classList.remove('booting');
+    const err = $('err');
+    if (err.dataset.kind === 'slow') err.hidden = true;
+    setTimeout(() => root.classList.add('settled'), reduced ? 0 : 2600);
+    setTimeout(() => stage.querySelector('.loading')?.remove(), 1200);
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      setTimeout(() => { if (!wasExplored) toast('Drag to look around. Tap a glowing bead to read its dream.'); }, reduced ? 800 : 3600);
+    }
+  }
+
+  // If frames keep running slow, lower the pixel ratio a step (at most twice).
+  const quality = { sampled: 0, slow: 0, drops: 0 };
+  function watchQuality(dt) {
+    if (now < 5 || quality.drops >= 2 || pr <= 1) return;
+    quality.sampled++;
+    if (dt > 1 / 40) quality.slow++;
+    if (quality.sampled < 120) return;
+    if (quality.slow > 70) {
+      pr = Math.max(1, pr - 0.5);
+      renderer.setPixelRatio(pr);
+      composer.setPixelRatio(pr);
+      resize();
+      quality.drops++;
+    }
+    quality.sampled = quality.slow = 0;
+  }
 
   // ------------------------------------------------------------------- loop
   syncBeads(true);
@@ -473,9 +697,11 @@ import { createAudio } from './audio.js';
     const dt = Math.min(clock.getDelta(), 0.1);
     now += dt;
     frames++;
+    if (frames === 2) reveal();
+    watchQuality(dt);
     if (!reduced && now < 4.2 && !camTween && frames > 1 && introStart) {
       const k = Math.min(1, now / 4.2), e = 1 - (1 - k) ** 3;
-      if (!introStart.cancelled) camera.position.lerpVectors(introStart.p, HOME.pos, e);
+      if (!introCancelled) camera.position.lerpVectors(introStart.p, HOME.pos, e);
     }
     if (camTween) {
       const k = Math.min(1, (now - camTween.s) / camTween.dur), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
@@ -495,19 +721,24 @@ import { createAudio } from './audio.js';
       const ease = a * a * (3 - 2 * a);
       b.hover += ((hovered === b ? 1 : 0) - b.hover) * Math.min(1, dt * 10);
       const pulse = reduced ? 1 : 1 + 0.12 * Math.sin(now * 1.4 + b.phase);
-      const big = 1 + b.hover * 0.35 + b.selected * 0.6;
+      const sinceLand = now - b.landed;
+      const pop = sinceLand < 1.2 ? Math.sin(Math.min(1, sinceLand / 1.2) * Math.PI) * (reduced ? 0.2 : 0.7) : 0;
+      const big = 1 + b.hover * 0.35 + b.selected * 0.6 + pop;
       b.core.scale.setScalar(0.018 * ease * big);
       b.glow.scale.setScalar(0.19 * ease * pulse * big * (b.flying ? 0.9 : 1));
       b.glow.material.opacity = 1.0 * ease;
     }
     dreamLight.intensity += ((dreamLight.userData.target || 0) - dreamLight.intensity) * Math.min(1, dt * 1.5);
+    halo.userData.boost *= Math.exp(-dt * 1.6);
+    halo.material.color.lerp(halo.userData.color, Math.min(1, dt * 0.8));
+    halo.material.opacity = 0.1 + 0.14 * halo.userData.boost;
     composer.render(dt);
     requestAnimationFrame(frame);
   }
-  controls.addEventListener('start', () => { introStart.cancelled = true; });
+  controls.addEventListener('start', () => { introCancelled = true; });
   requestAnimationFrame(frame);
-  stage.querySelector('.loading')?.remove();
 
   // handy for tests
-  window.__dream = { store, beads, catcher, camera, controls, renderer, stats: () => ({ beads: beads.size, flights: flights.length, frames, ...catcher.stats }) };
+  window.__dream = { store, beads, catcher, camera, controls, renderer, stats: () => ({ beads: beads.size, flights: flights.length, frames, pixelRatio: pr, lite, ...catcher.stats }) };
+  }
 }

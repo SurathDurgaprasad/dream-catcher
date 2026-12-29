@@ -9,7 +9,7 @@ Live site (once GitHub Pages is on): https://surathdurgaprasad.github.io/dream-c
 - A hoop wrapped in a spiral strip of leather, with a hanging loop and cord.
 - A sinew web knotted the traditional way: each round of hitches is tied onto the middle of the threads before it, which bends them into the diamond pattern and leaves a small hole in the centre.
 - Glass and stone beads woven into the web, and five strands of beads with hawk, owl and raven feathers that sway in the wind and swing when a dream lands.
-- A night sky with twinkling stars, a faint band of the galaxy, the moon, two rows of pines, and drifting motes that blur when they are near the camera.
+- A night sky with twinkling stars, a faint band of the galaxy, the moon, two rows of pines with low moonlit mist between them, and drifting motes that blur when they are near the camera (a few warm ones glow and fade like fireflies).
 - Soft bloom on everything that glows.
 
 Everything is drawn in code (`js/catcher.js`, `js/textures.js`, `js/sky.js`), so there are no model or image files.
@@ -17,12 +17,13 @@ Everything is drawn in code (`js/catcher.js`, `js/textures.js`, `js/sky.js`), so
 ## Using it
 
 - **Write a dream** in the box at the bottom, pick a mood (Joyful, Calm, Strange, Flying, Lost, Nightmare) and press **Release dream**. Ctrl+Enter or Cmd+Enter also releases it.
-- **Look around**: drag to turn, scroll or pinch to zoom, right-drag to pan. **Full view** brings the camera back.
-- **Read a dream**: tap or click a glowing bead. Hovering shows the first words.
+- **Look around**: drag to turn, scroll or pinch to zoom, right-drag to pan. With nothing focused, the arrow keys turn the view and + / - zoom. **Full view** brings the camera back.
+- **Read a dream**: tap or click a glowing bead. Hovering shows the first words. **Previous dream** and **Next dream** on the card step through the others.
 - **Dreams** opens the list of caught dreams, with a filter by mood. Choosing one flies the camera to its bead.
 - **Let it go** on one of your own dreams removes it.
 - **Sound** plays a quiet night chord with wind in the pines, and a chime when a dream is caught. It is made with Web Audio, so there are no sound files.
-- Escape closes the open panel. Reduced motion settings are respected.
+- Escape closes the open panel. Reduced motion settings are respected, also when changed while the page is open.
+- If the browser has no WebGL, the page says so and still lists the dreams kept in this browser.
 
 ## Where dreams are kept
 
