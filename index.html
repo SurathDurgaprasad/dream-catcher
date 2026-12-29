@@ -13,16 +13,37 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600&family=Spectral:ital,wght@0,300;0,400;1,300;1,400&display=swap">
 <link rel="stylesheet" href="style.css">
 <script>
-  // Show load problems on the page instead of an empty night.
+  // Hide the controls until the night has drawn its first frame, and show load problems on the page
+  // instead of an empty night. The scene clears 'booting' itself; the timers are only a safety net.
   (function () {
-    function show(msg) {
+    var root = document.documentElement;
+    root.classList.add('booting');
+    function fail(msg, kind) {
       var el = document.getElementById('err');
-      if (!el) return;
-      el.querySelector('p').textContent = msg;
+      if (!el || el.classList.contains('nogl')) return;
+      el.dataset.kind = kind || 'error';
+      if (kind === 'slow') {
+        el.querySelector('h2').textContent = 'The night is still loading';
+        el.querySelector('.why').textContent = msg;
+        el.querySelector('.detail').textContent = 'It needs a browser with WebGL. Try a recent Chrome, Edge, Safari or Firefox.';
+      } else if (msg) {
+        el.querySelector('.detail').textContent = 'Details: ' + msg;
+      }
       el.hidden = false;
     }
-    window.addEventListener('error', function (e) { show(e.message || 'A script did not load.'); });
-    window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && e.reason.message || e.reason)); });
+    window.__dcFail = fail;
+    window.addEventListener('error', function (e) {
+      var m = e.message || 'A script did not load.';
+      if (/ResizeObserver/.test(m)) return;
+      fail(m);
+    });
+    window.addEventListener('unhandledrejection', function (e) { fail(String(e.reason && e.reason.message || e.reason)); });
+    document.addEventListener('click', function (e) { if (e.target && e.target.id === 'reloadBtn') location.reload(); });
+    setTimeout(function () {
+      if (window.__dreamReady) return;
+      root.classList.remove('booting'); root.classList.add('settled');
+      fail('The night scene is still loading. On a slow connection this can take a while; reloading can help.', 'slow');
+    }, 20000);
   })();
 </script>
 <script type="importmap">
@@ -35,39 +56,41 @@
 </script>
 </head>
 <body>
+<a class="skip" href="#dreamText">Skip to writing a dream</a>
 <div id="stage">
-  <p class="loading">Tying the web</p>
+  <p class="loading" role="status">Tying the web</p>
 </div>
 <div class="veil" aria-hidden="true"></div>
 
 <header class="top">
   <div class="brand">
     <h1>Dream catcher</h1>
-    <p>Write down a dream from last night and let the web catch it.</p>
-    <p class="hint">Drag to look around, scroll to zoom, and tap a glowing bead to read its dream.</p>
+    <p class="tagline">Write down a dream from last night and let the web catch it.</p>
+    <p class="hint">Drag or use the arrow keys to look around, scroll to zoom, and tap a glowing bead to read its dream.</p>
   </div>
   <nav class="tools" aria-label="Views">
     <button type="button" id="listBtn" aria-controls="drawer" aria-expanded="false">Dreams <span id="count" class="count">0</span></button>
     <button type="button" id="homeBtn">Full view</button>
-    <button type="button" id="soundBtn" aria-pressed="false">Sound off</button>
-    <button type="button" id="aboutBtn" aria-controls="about">About</button>
+    <button type="button" id="soundBtn" aria-pressed="false"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" fill="currentColor"/><path class="waves" d="M13 7a4 4 0 0 1 0 6M15.5 4.8a7 7 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path class="mute" d="M13 7.5l4.5 5M17.5 7.5l-4.5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Sound</span></button>
+    <button type="button" id="aboutBtn" aria-controls="about" aria-expanded="false">About</button>
   </nav>
 </header>
 
-<form id="composer" autocomplete="off">
+<form id="composer" autocomplete="off" novalidate>
   <label for="dreamText" class="sr">Your dream</label>
-  <textarea id="dreamText" name="dream" rows="1" maxlength="400" placeholder="Last night I dreamed&hellip;"></textarea>
+  <textarea id="dreamText" name="dream" rows="1" maxlength="400" placeholder="Last night I dreamed&hellip;" aria-describedby="note formErr"></textarea>
   <div class="send">
     <fieldset id="moods" class="moods">
       <legend class="sr">How did it feel?</legend>
+      <span class="moodsLabel" aria-hidden="true">How did it feel?</span>
     </fieldset>
     <button type="submit" id="releaseBtn" class="primary">Release dream</button>
   </div>
-  <p class="note">Kept only in this browser. Nothing is sent anywhere. <span id="chars" class="chars" aria-live="polite"></span></p>
+  <p class="note" id="note">Kept only in this browser. Nothing is sent anywhere. <span id="keys" class="keys">Ctrl + Enter releases it.</span> <span id="chars" class="chars" aria-live="polite"></span></p>
   <p id="formErr" class="err" role="alert"></p>
 </form>
 
-<aside id="card" class="card" hidden aria-labelledby="cardMood">
+<aside id="card" class="card" hidden role="dialog" aria-modal="false" aria-labelledby="cardMood" aria-describedby="cardText" tabindex="-1">
   <div class="cardHead">
     <p class="mood-name"><span class="dot" aria-hidden="true"></span><span id="cardMood">Calm</span></p>
     <button type="button" id="cardClose" class="quiet">Close</button>
@@ -75,7 +98,9 @@
   <blockquote id="cardText" class="dream"></blockquote>
   <p id="cardWhen" class="when"></p>
   <div class="cardActions">
-    <button type="button" id="letGo" class="quiet">Let it go</button>
+    <button type="button" id="prevDream" class="quiet">Previous dream</button>
+    <button type="button" id="nextDream" class="quiet">Next dream</button>
+    <button type="button" id="letGo" class="quiet letgo">Let it go</button>
   </div>
   <div id="confirm" class="confirm" hidden>
     <p>Let this dream go? It will be removed from this browser.</p>
@@ -92,7 +117,7 @@
     <button type="button" id="drawerClose" class="quiet">Close</button>
   </div>
   <div id="filters" class="filters" role="group" aria-label="Show dreams by mood"></div>
-  <label class="check"><input type="checkbox" id="samples"> Show sample dreams</label>
+  <label class="check" for="samples"><input type="checkbox" id="samples"> Show sample dreams</label>
   <p class="small">Sample dreams are made up, so the web is not empty on a first visit. <span id="mineCount"></span></p>
   <ul id="list" class="list"></ul>
   <p id="empty" class="empty" hidden></p>
@@ -108,10 +133,30 @@
 
 <div id="tip" class="tip" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<div id="err" class="fail" hidden><h2>The dream catcher could not start</h2><p></p><small>It needs a browser with WebGL. Try a recent Chrome, Edge, Safari or Firefox.</small></div>
-<noscript><div class="fail"><h2>The dream catcher needs JavaScript</h2><p>Turn JavaScript on to see the web and add your dreams.</p></div></noscript>
+<p id="live" class="sr" aria-live="polite"></p>
+<div id="err" class="fail" hidden role="alert">
+  <svg class="mark" viewBox="0 0 120 170" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="58" r="44" fill="none" stroke="#c8a27a" stroke-width="5"/>
+    <path d="M60 16 98 46 88 92 32 92 22 46Z M60 34 80 52 74 80 46 80 40 52Z M60 50 68 58 64 70 56 70 52 58Z" fill="none" stroke="#d8c6a2" stroke-width="1.2" opacity=".85"/>
+    <circle cx="60" cy="60" r="4" fill="#ffd27a"/>
+    <path d="M38 98v34M60 102v46M82 98v34" stroke="#c9b48e" stroke-width="1.5"/>
+    <path d="M38 132c-7 10-5 24 0 30 5-6 7-20 0-30ZM60 148c-8 4-7 14 0 20 7-6 8-16 0-20ZM82 132c-7 10-5 24 0 30 5-6 7-20 0-30Z" fill="#a99a80" opacity=".8"/>
+  </svg>
+  <h2>The dream catcher could not start</h2>
+  <p class="why">Something stopped the night scene from loading. Reloading the page usually fixes it.</p>
+  <p class="detail">It needs a browser with WebGL. Try a recent Chrome, Edge, Safari or Firefox.</p>
+  <div class="saved" hidden><h3>Your dreams are still kept in this browser</h3><ul></ul></div>
+  <button type="button" id="reloadBtn" class="primary">Reload the page</button>
+</div>
+<noscript><div class="fail"><svg class="mark" viewBox="0 0 120 170" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="58" r="44" fill="none" stroke="#c8a27a" stroke-width="5"/>
+    <path d="M60 16 98 46 88 92 32 92 22 46Z M60 34 80 52 74 80 46 80 40 52Z M60 50 68 58 64 70 56 70 52 58Z" fill="none" stroke="#d8c6a2" stroke-width="1.2" opacity=".85"/>
+    <circle cx="60" cy="60" r="4" fill="#ffd27a"/>
+    <path d="M38 98v34M60 102v46M82 98v34" stroke="#c9b48e" stroke-width="1.5"/>
+    <path d="M38 132c-7 10-5 24 0 30 5-6 7-20 0-30ZM60 148c-8 4-7 14 0 20 7-6 8-16 0-20ZM82 132c-7 10-5 24 0 30 5-6 7-20 0-30Z" fill="#a99a80" opacity=".8"/>
+  </svg><h2>The dream catcher needs JavaScript</h2><p class="why">Turn JavaScript on to see the web and add your dreams.</p></div></noscript>
 
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js" onerror="window.__dcFail &amp;&amp; __dcFail('A script file did not load.')"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
 </html>
